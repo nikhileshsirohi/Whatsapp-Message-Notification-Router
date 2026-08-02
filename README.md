@@ -72,6 +72,43 @@ You may use any language or runtime. Python, JavaScript, and TypeScript are all 
 
 ---
 
+## Running This Solution
+
+This repository now includes a modular Python implementation under `code/`.
+
+Install dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Optional multimodal setup:
+
+```bash
+cp .env.example .env
+```
+
+Then add `OPENAI_API_KEY` to `.env`. If no key is configured, the router still
+runs and falls back to text/context-only decisions for media messages.
+
+Generate predictions:
+
+```bash
+python code/main.py
+```
+
+Validate the generated submission file:
+
+```bash
+python code/evaluation/main.py
+```
+
+By default, `code/main.py` reads from `dataset/`, writes `dataset/output.csv`,
+uses cached media analysis under `code/.cache/media/`, and writes a local run log
+to `code/.cache/router.log`.
+
+---
+
 ## Requirements
 
 Your solution must:

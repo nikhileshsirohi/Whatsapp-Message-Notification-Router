@@ -54,7 +54,11 @@ class MediaCache:
                 data = json.load(handle)
         except (OSError, json.JSONDecodeError):
             return None
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        if data.get("status") == "fallback" and "OPENAI_API_KEY" in str(data.get("error", "")):
+            return None
+        return data
 
     def write_path(self, path: Path, payload: dict[str, Any]) -> None:
         """Write a JSON object atomically enough for local contest use."""
