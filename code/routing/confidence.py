@@ -23,10 +23,10 @@ def calculate_confidence(
     media understanding. The result is capped below 1.0 for calibration.
     """
 
-    confidence = 0.58
-    confidence += min(0.12, 0.025 * len(classification.matched_rules))
-    confidence += min(0.1, 0.02 * len(decision.matched_rules))
-    confidence += min(0.09, 0.03 * len(evidence))
+    confidence = 0.54
+    confidence += min(0.1, 0.02 * len(classification.matched_rules))
+    confidence += min(0.08, 0.015 * len(decision.matched_rules))
+    confidence += min(0.06, 0.025 * len(evidence))
 
     if safety.risk_level == "high" and safety.override_message_type == classification.message_type:
         confidence += 0.12
@@ -37,15 +37,17 @@ def calculate_confidence(
         confidence += 0.07
 
     if classification.ambiguous:
-        confidence -= 0.1
+        confidence -= 0.16
     if classification.message_type == "unknown":
-        confidence -= 0.12
+        confidence -= 0.16
     if enriched.media_type and not enriched.message_text:
-        confidence -= 0.08
+        confidence -= 0.12
+    if _has_negative_urgency(enriched.message_text.lower()) and decision.action == "notify":
+        confidence -= 0.15
     if abs(decision.priority_score) < 0.4:
-        confidence -= 0.06
+        confidence -= 0.1
 
-    return round(max(0.45, min(0.97, confidence)), 3)
+    return round(max(0.4, min(0.95, confidence)), 3)
 
 
 def _has_strong_personalization(enriched: EnrichedMessage) -> bool:
@@ -67,3 +69,22 @@ def _has_strong_personalization(enriched: EnrichedMessage) -> bool:
     }:
         return True
     return enriched.user_profile.notification_tolerance in {"low", "high"}
+
+
+def _has_negative_urgency(text: str) -> bool:
+    """Return whether text explicitly says it can wait."""
+
+    terms = (
+        "no urgency",
+        "no rush",
+        "not urgent",
+        "nothing urgent",
+        "no pressure",
+        "whenever convenient",
+        "when free",
+        "no need to reply",
+        "don't call now",
+        "do not call now",
+        "read after",
+    )
+    return any(term in text for term in terms)

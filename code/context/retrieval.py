@@ -43,13 +43,13 @@ def retrieve_evidence(
     """
 
     candidates = _candidate_rows(enriched, indexes)
-    scored = [
-        evidence
-        for candidate in candidates
-        if (evidence := _score_candidate(enriched, candidate, indexes)).score > 0
-    ]
+    scored = []
+    for candidate in candidates:
+        evidence = _score_candidate(enriched, candidate, indexes)
+        if _is_meaningful_evidence(evidence):
+            scored.append(evidence)
     scored.sort(key=lambda item: (item.score, item.message_id), reverse=True)
-    return tuple(scored[: max(1, min(limit, 3))])
+    return tuple(scored[: max(0, min(limit, 3))])
 
 
 def _candidate_rows(enriched: EnrichedMessage, indexes: DatasetIndexes) -> list[Row]:
@@ -140,25 +140,43 @@ def _score_candidate(
     )
 
 
+def _is_meaningful_evidence(evidence: HistoricalEvidence) -> bool:
+    """Return whether evidence is strong enough to show in output."""
+
+    anchor_reasons = {
+        "same_business",
+        "same_group",
+        "same_sender",
+        "similar_text",
+        "similar_lexical_tags",
+    }
+    if not anchor_reasons.intersection(evidence.reasons):
+        return False
+    if evidence.score >= 4.6:
+        return True
+    strong_reaction = {"user_replied", "user_reported", "muted_after_message"}
+    return evidence.score >= 3.8 and bool(strong_reaction.intersection(evidence.reasons))
+
+
 def _event_score(event: Row) -> tuple[float, list[str]]:
     """Score user reaction signals for one historical message."""
 
     score = 0.0
     reasons: list[str] = []
     if _to_int(event.get("message_replied")):
-        score += 1.4
+        score += 0.9
         reasons.append("user_replied")
     if _to_int(event.get("message_opened")):
-        score += 0.7
+        score += 0.4
         reasons.append("user_opened")
     if _to_int(event.get("notification_dismissed")):
-        score += 0.5
+        score += 0.3
         reasons.append("user_dismissed")
     if _to_int(event.get("muted_after_message")):
-        score += 0.8
+        score += 0.5
         reasons.append("muted_after_message")
     if _to_int(event.get("message_reported")):
-        score += 1.2
+        score += 0.7
         reasons.append("user_reported")
     return score, reasons
 

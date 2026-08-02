@@ -66,6 +66,8 @@ def _notify_reason(enriched: EnrichedMessage, message_type: str) -> str:
 def _digest_reason(enriched: EnrichedMessage, message_type: str) -> str:
     """Reason for digest decisions."""
 
+    if _has_negative_urgency(enriched.message_text.lower()):
+        return "Message explicitly says it is not urgent and can be read later."
     if enriched.stats.in_quiet_hours:
         return "Useful message received during quiet hours and can wait."
     if message_type == "promotion":
@@ -128,3 +130,22 @@ def _strong_business(enriched: EnrichedMessage) -> bool:
         enriched.business_relationship
         and enriched.business_relationship.relationship_strength == "strong"
     )
+
+
+def _has_negative_urgency(text: str) -> bool:
+    """Return whether text explicitly says it can wait."""
+
+    terms = (
+        "no urgency",
+        "no rush",
+        "not urgent",
+        "nothing urgent",
+        "no pressure",
+        "whenever convenient",
+        "when free",
+        "no need to reply",
+        "don't call now",
+        "do not call now",
+        "read after",
+    )
+    return any(term in text for term in terms)

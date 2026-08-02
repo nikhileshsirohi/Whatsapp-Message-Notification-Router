@@ -44,6 +44,11 @@ def route_message(
     score += _history_priority(evidence, rules)
     score += _safety_penalty(safety, rules)
 
+    has_negative_urgency = _has_negative_urgency(enriched.message_text.lower())
+    if has_negative_urgency:
+        score -= 1.1
+        rules.append("negative_urgency_penalty")
+
     if enriched.stats.in_quiet_hours and message_type not in {"urgent", "scam"}:
         score -= 1.0
         rules.append("quiet_hours_penalty")
@@ -56,7 +61,7 @@ def route_message(
             score -= 0.5
             rules.append("muted_group_penalty")
 
-    action = _action_from_score(score, message_type)
+    action = _action_from_score(score, message_type, enriched, has_negative_urgency)
     return RoutingDecision(
         action=action,
         priority_score=round(score, 3),
@@ -96,7 +101,10 @@ def _conversation_priority(
         rules.append("direct_mention_boost")
     if enriched.group:
         group_type = str(enriched.group.get("group_type", "")).lower()
-        if group_type in {"school_group", "work"} and message_type in {"urgent", "event"}:
+        if group_type in {"school_group", "work", "college_faculty"} and message_type in {
+            "urgent",
+            "event",
+        }:
             score += 0.9
             rules.append("school_or_work_operational_boost")
         if group_type == "society" and message_type in {"urgent", "event", "payment"}:
@@ -110,6 +118,12 @@ def _conversation_priority(
         if verified:
             score += 0.4
             rules.append("verified_business_boost")
+        if _has_operational_deadline(enriched.message_text.lower()):
+            score += 0.5
+            rules.append("business_operational_deadline_boost")
+    if message_type == "urgent" and _has_operational_deadline(enriched.message_text.lower()):
+        score += 0.5
+        rules.append("explicit_operational_deadline_boost")
     return score
 
 
@@ -162,16 +176,16 @@ def _history_priority(evidence: tuple[HistoricalEvidence, ...], rules: list[str]
 
     score = 0.0
     if any("user_replied" in item.reasons for item in evidence):
-        score += 0.4
+        score += 0.25
         rules.append("historical_reply_boost")
     if any("user_opened" in item.reasons for item in evidence):
-        score += 0.2
+        score += 0.1
         rules.append("historical_open_boost")
     if sum("user_dismissed" in item.reasons for item in evidence) >= 2:
-        score -= 0.5
+        score -= 0.3
         rules.append("historical_dismissal_penalty")
     if any("user_reported" in item.reasons for item in evidence):
-        score -= 1.0
+        score -= 0.5
         rules.append("historical_report_penalty")
     return score
 
@@ -188,13 +202,128 @@ def _safety_penalty(safety: SafetyAssessment, rules: list[str]) -> float:
     return 0.0
 
 
-def _action_from_score(score: float, message_type: str) -> str:
+def _action_from_score(
+    score: float,
+    message_type: str,
+    enriched: EnrichedMessage,
+    has_negative_urgency: bool,
+) -> str:
     """Convert priority score into an allowed routing action."""
 
     if message_type in {"scam", "spam"}:
         return "mute"
+    if has_negative_urgency and message_type in {"personal", "event", "greeting", "unknown"}:
+        return "digest"
+    if message_type == "business_update" and _is_feedback_request(enriched.message_text.lower()):
+        return "digest"
+    personal_operational = (
+        enriched.conversation_type == "personal"
+        and not has_negative_urgency
+        and not enriched.stats.in_quiet_hours
+        and _has_operational_deadline(enriched.message_text.lower())
+    )
+    operational = (
+        not has_negative_urgency
+        and not enriched.stats.in_quiet_hours
+        and message_type in {"urgent", "personal", "event", "payment", "business_update"}
+        and _has_operational_deadline(enriched.message_text.lower())
+    )
+    if personal_operational or operational:
+        return "notify"
     if score >= 2.0:
         return "notify"
     if score <= -1.2:
         return "mute"
     return "digest"
+
+
+def _has_negative_urgency(text: str) -> bool:
+    """Return whether text explicitly says it can wait."""
+
+    terms = (
+        "no urgency",
+        "no rush",
+        "not urgent",
+        "nothing urgent",
+        "no pressure",
+        "whenever convenient",
+        "when free",
+        "no need to reply",
+        "don't call now",
+        "do not call now",
+        "read after",
+    )
+    return any(term in text for term in terms)
+
+
+def _has_operational_deadline(text: str) -> bool:
+    """Return whether text describes a concrete near-term operational action."""
+
+    action_terms = (
+        "next 10 minutes",
+        "next ten minutes",
+        "10 mins",
+        "10 min",
+        "20 mins",
+        "20 minutes",
+        "closes in",
+        "before 7",
+        "before 6",
+        "before 5",
+        "by 5",
+        "by 6",
+        "by 7",
+        "closes at",
+        "leaves in",
+        "leaving in",
+        "this evening",
+        "route status has changed",
+        "status has changed",
+        "delivery attempt is scheduled",
+        "bus list closes",
+        "field-trip list",
+        "field trip",
+        "portal locks",
+        "call me now",
+        "now if you can",
+    )
+    work_terms = (
+        "client",
+        "build",
+        "failed",
+        "escalation",
+        "school",
+        "bus",
+        "gate",
+        "clinic",
+        "appointment",
+        "outside",
+        "specialist",
+        "access",
+        "package",
+        "delivery",
+        "driver",
+        "arrival",
+        "route",
+        "field-trip",
+        "field trip",
+        "form",
+        "forms",
+        "portal",
+        "maintenance",
+        "fee",
+        "payment",
+    )
+    return any(term in text for term in action_terms) and any(
+        term in text for term in work_terms
+    )
+
+
+def _is_feedback_request(text: str) -> bool:
+    """Return whether a business update is a low-urgency feedback request."""
+
+    feedback_terms = ("feedback", "review", "survey")
+    soft_terms = ("experience", "few minutes", "quick", "3-minute", "3 minute")
+    return any(term in text for term in feedback_terms) and any(
+        term in text for term in soft_terms
+    )

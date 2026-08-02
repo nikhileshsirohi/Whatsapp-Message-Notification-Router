@@ -46,10 +46,11 @@ def assess_safety(
     signals: list[SafetySignal] = []
 
     _check_otp_or_password(text, signals)
+    _check_account_verification_phishing(text, signals)
     _check_suspicious_url(enriched, signals)
     _check_payment_risk(enriched, text, signals)
     _check_forwarding(enriched, text, signals)
-    _check_business_metadata(enriched, signals)
+    _check_business_metadata(enriched, text, signals)
     _check_repeated_promotions(enriched, evidence, text, signals)
     _check_prior_reports(enriched, evidence, signals)
 
@@ -70,9 +71,9 @@ def assess_safety(
 def _check_otp_or_password(text: str, signals: list[SafetySignal]) -> None:
     """Flag requests for OTPs, login codes, passwords, or verification codes."""
 
-    secret_terms = ("otp", "login code", "password", "six digit", "6 digit", "pin")
-    request_terms = ("reply", "send", "share", "enter", "confirm", "verify")
-    if any(term in text for term in secret_terms) and any(term in text for term in request_terms):
+    secret_pattern = r"\b(?:otp|login code|password|six digit|6 digit|pin)\b"
+    request_pattern = r"\b(?:reply|send|share|enter|confirm|verify|batao|daal)\b"
+    if re.search(secret_pattern, text) and re.search(request_pattern, text):
         signals.append(
             SafetySignal(
                 name="secret_request",
@@ -85,6 +86,9 @@ def _check_otp_or_password(text: str, signals: list[SafetySignal]) -> None:
 
 def _check_suspicious_url(enriched: EnrichedMessage, signals: list[SafetySignal]) -> None:
     """Flag URL-like text, especially when it does not match a known business domain."""
+
+    if _has_safe_link_context(enriched.message_text.lower()):
+        return
 
     domains = _extract_domains(enriched.message_text)
     if not domains:
@@ -143,15 +147,31 @@ def _check_payment_risk(
         "release",
         "penalty",
     )
-    verification_terms = ("verify", "enter", "scan", "link", "details")
+    verification_terms = (
+        "verify",
+        "enter",
+        "scan",
+        "link",
+        "bank details",
+        "card details",
+        "wallet details",
+        "send screenshot",
+    )
+
+    if _has_safe_link_context(text):
+        asks_for_verification = False
+    else:
+        asks_for_verification = any(term in text for term in verification_terms)
 
     has_payment = any(term in text for term in payment_terms)
     has_pressure = any(term in text for term in pressure_terms)
-    asks_for_verification = any(term in text for term in verification_terms)
     domain_mismatch = any(signal.name == "suspicious_url_domain" for signal in signals)
-    weak_business = not _is_verified_business(enriched)
-
-    has_weak_trust = asks_for_verification or domain_mismatch or weak_business
+    risky_non_business = (
+        not _has_safe_link_context(text)
+        and enriched.conversation_type != "business"
+        and ("qr" in text or "link" in text or "screenshot" in text)
+    )
+    has_weak_trust = asks_for_verification or domain_mismatch or risky_non_business
     if has_payment and has_pressure and has_weak_trust:
         signals.append(
             SafetySignal(
@@ -162,6 +182,29 @@ def _check_payment_risk(
                     "Payment-related request combines urgency with verification "
                     "or weak trust signals."
                 ),
+            )
+        )
+
+
+def _check_account_verification_phishing(
+    text: str, signals: list[SafetySignal]
+) -> None:
+    """Flag account-blocking verification messages even without payment terms."""
+
+    account_terms = ("account", "profile", "wallet", "workspace access")
+    threat_terms = ("blocked", "locked", "restricted", "expire", "suspended")
+    action_terms = ("verify", "login", "open", "link", "code", "otp", "pin")
+    if (
+        any(term in text for term in account_terms)
+        and any(term in text for term in threat_terms)
+        and any(term in text for term in action_terms)
+    ):
+        signals.append(
+            SafetySignal(
+                name="account_verification_phishing",
+                severity="high",
+                score=0.45,
+                description="Account access threat asks for verification or login action.",
             )
         )
 
@@ -192,9 +235,20 @@ def _check_forwarding(
             )
         )
 
+    reward_terms = ("claim", "reward", "voucher", "selected", "benefit approval")
+    if enriched.stats.forwarded_count >= 6 and any(term in text for term in reward_terms):
+        signals.append(
+            SafetySignal(
+                name="forwarded_reward_spam",
+                severity="medium",
+                score=0.2,
+                description="Highly forwarded message uses reward or claim language.",
+            )
+        )
+
 
 def _check_business_metadata(
-    enriched: EnrichedMessage, signals: list[SafetySignal]
+    enriched: EnrichedMessage, text: str, signals: list[SafetySignal]
 ) -> None:
     """Flag risky business-account metadata."""
 
@@ -204,6 +258,12 @@ def _check_business_metadata(
     official_domain = _business_value(enriched, "official_domain")
     sender_domain = _business_value(enriched, "domain_used_by_sender")
     if official_domain and sender_domain and official_domain != sender_domain:
+        verified = _is_verified_business(enriched)
+        promotional_tracking_context = verified and _is_promotion_like(text) and (
+            "unsubscribe" in text or "in the app" in text or "tap below" in text
+        )
+        if promotional_tracking_context:
+            return
         signals.append(
             SafetySignal(
                 name="business_domain_mismatch",
@@ -267,8 +327,14 @@ def _check_prior_reports(
 ) -> None:
     """Flag messages with reported historical evidence."""
 
+    text = enriched.message_text.lower()
+    has_current_risk = (
+        enriched.stats.contains_url_like_text
+        or bool(re.search(r"\b(?:otp|password|pin|bank details|wallet|verify)\b", text))
+        or bool(re.search(r"\b(?:pay|payment|refund|fee|qr|token)\b", text))
+    )
     report_count = sum("user_reported" in item.reasons for item in evidence)
-    if report_count:
+    if report_count and has_current_risk:
         signals.append(
             SafetySignal(
                 name="similar_message_reported",
@@ -278,7 +344,11 @@ def _check_prior_reports(
             )
         )
 
-    if enriched.sender_familiarity and enriched.sender_familiarity.familiarity_level == "risky":
+    if (
+        enriched.sender_familiarity
+        and enriched.sender_familiarity.familiarity_level == "risky"
+        and has_current_risk
+    ):
         signals.append(
             SafetySignal(
                 name="risky_sender_history",
@@ -295,6 +365,7 @@ def _override_message_type(signals: list[SafetySignal], risk_level: str) -> str 
     signal_names = {signal.name for signal in signals}
     if risk_level == "high" and (
         "secret_request" in signal_names
+        or "account_verification_phishing" in signal_names
         or "suspicious_payment_request" in signal_names
         or "suspicious_url_domain" in signal_names
         or "business_domain_mismatch" in signal_names
@@ -303,6 +374,7 @@ def _override_message_type(signals: list[SafetySignal], risk_level: str) -> str 
     if risk_level in {"medium", "high"} and (
         "excessive_forwarding" in signal_names
         or "forwarded_chain_language" in signal_names
+        or "forwarded_reward_spam" in signal_names
         or "repeated_unwanted_promotion" in signal_names
     ):
         return "spam"
@@ -328,6 +400,41 @@ def _extract_domains(text: str) -> set[str]:
     for match in re.findall(r"\b(?:https?://|www\.)?([a-z0-9-]+\.[a-z]{2,})\b", text, re.I):
         domains.add(match.lower().removeprefix("www."))
     return domains
+
+
+def _has_safe_link_context(text: str) -> bool:
+    """Return whether link language is explicitly warning users not to use links."""
+
+    safe_phrases = (
+        "don't use any payment link",
+        "do not use any payment link",
+        "dont use any payment link",
+        "no payment or otp is required",
+        "no payment is required",
+        "no otp is required",
+        "share pickup code only after courier arrives",
+    )
+    return any(phrase in text for phrase in safe_phrases)
+
+
+def _is_promotion_like(text: str) -> bool:
+    """Return whether text is a verified-business promotion rather than account risk."""
+
+    terms = (
+        "sale",
+        "offer",
+        "discount",
+        "deal",
+        "limited",
+        "benefit",
+        "promo",
+        "% off",
+        "unsubscribe",
+        "marketing messages",
+        "shopping benefit",
+        "selected products",
+    )
+    return any(term in text for term in terms)
 
 
 def _business_value(enriched: EnrichedMessage, key: str) -> str:

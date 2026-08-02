@@ -9,7 +9,7 @@ from typing import Iterable, TypeVar
 
 from config import DEFAULT_CACHE_DIR, DEFAULT_DATASET_DIR, DEFAULT_OUTPUT_PATH
 from context.enricher import enrich_message
-from context.retrieval import retrieve_evidence
+from context.retrieval import HistoricalEvidence, retrieve_evidence
 from data.indexes import build_indexes
 from data.loader import load_dataset
 from data.validation import validate_dataset
@@ -69,7 +69,7 @@ def _route_one_message(
 
     augmented_row = _augment_message_with_media(message_row, bundle, indexes)
     enriched = enrich_message(augmented_row, bundle, indexes)
-    evidence = retrieve_evidence(enriched, indexes, limit=3)
+    evidence = _select_decision_evidence(retrieve_evidence(enriched, indexes, limit=3))
     safety = assess_safety(enriched, evidence)
     classification = classify_message(enriched, safety, evidence)
     decision = route_message(enriched, classification, safety, evidence)
@@ -85,6 +85,14 @@ def _route_one_message(
         confidence=confidence,
         evidence_message_ids=evidence_ids,
     )
+
+
+def _select_decision_evidence(
+    evidence: tuple[HistoricalEvidence, ...]
+) -> tuple[HistoricalEvidence, ...]:
+    """Keep only historical evidence strong enough to support this decision."""
+
+    return tuple(item for item in evidence if getattr(item, "score", 0.0) >= 6.0)
 
 
 def _augment_message_with_media(
@@ -103,13 +111,22 @@ def _augment_message_with_media(
     try:
         if media_type == "image":
             analysis = analyze_image(media_id, bundle, indexes, row.get("message_text", ""))
+            _log_media_fallback(media_type, media_id, analysis.status, analysis.error)
             row["message_text"] = _append_image_analysis(str(row.get("message_text", "")), analysis)
         elif media_type == "voice":
             analysis = analyze_voice_note(media_id, bundle, indexes)
+            _log_media_fallback(media_type, media_id, analysis.status, analysis.error)
             row["message_text"] = _append_voice_analysis(str(row.get("message_text", "")), analysis)
     except Exception:
         LOGGER.exception("Media analysis failed for %s %s", media_type, media_id)
     return row
+
+
+def _log_media_fallback(media_type: str, media_id: str, status: str, error: str) -> None:
+    """Log media fallbacks so missing OCR/transcripts are visible."""
+
+    if status == "fallback":
+        LOGGER.warning("%s media analysis fallback for %s: %s", media_type, media_id, error)
 
 
 def _append_image_analysis(message_text: str, analysis: ImageAnalysis) -> str:

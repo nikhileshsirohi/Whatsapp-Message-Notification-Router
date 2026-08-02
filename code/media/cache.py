@@ -56,7 +56,7 @@ class MediaCache:
             return None
         if not isinstance(data, dict):
             return None
-        if data.get("status") == "fallback" and "OPENAI_API_KEY" in str(data.get("error", "")):
+        if data.get("status") == "fallback" and _is_transient_error(data.get("error", "")):
             return None
         return data
 
@@ -75,3 +75,18 @@ class MediaCache:
 
         safe_id = "".join(char if char.isalnum() or char in "-_" else "_" for char in media_id)
         return self.cache_dir / media_type / f"{safe_id}.json"
+
+
+def _is_transient_error(error: object) -> bool:
+    """Return whether a fallback cache entry should be retried."""
+
+    text = str(error or "").lower()
+    transient_terms = (
+        "openai_api_key",
+        "connection error",
+        "timeout",
+        "rate limit",
+        "server",
+        "temporarily",
+    )
+    return any(term in text for term in transient_terms)

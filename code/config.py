@@ -8,11 +8,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-load_dotenv()
-
-
 CODE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = CODE_DIR.parent
+load_dotenv(PROJECT_ROOT / ".env")
+
+
 DEFAULT_DATASET_DIR = PROJECT_ROOT / "dataset"
 DEFAULT_OUTPUT_PATH = DEFAULT_DATASET_DIR / "output.csv"
 DEFAULT_CACHE_DIR = CODE_DIR / ".cache"
