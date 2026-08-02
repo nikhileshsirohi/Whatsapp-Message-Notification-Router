@@ -2,13 +2,30 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+load_dotenv()
 
 
 CODE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = CODE_DIR.parent
 DEFAULT_DATASET_DIR = PROJECT_ROOT / "dataset"
 DEFAULT_OUTPUT_PATH = DEFAULT_DATASET_DIR / "output.csv"
+DEFAULT_CACHE_DIR = CODE_DIR / ".cache"
+MEDIA_CACHE_DIR = DEFAULT_CACHE_DIR / "media"
+
+OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
+OPENAI_VISION_MODEL = os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini")
+OPENAI_TEXT_MODEL = os.getenv("OPENAI_TEXT_MODEL", "gpt-4o-mini")
+OPENAI_TRANSCRIPTION_MODEL = os.getenv(
+    "OPENAI_TRANSCRIPTION_MODEL", "gpt-4o-mini-transcribe"
+)
+OPENAI_REQUEST_TIMEOUT_SECONDS = float(os.getenv("OPENAI_REQUEST_TIMEOUT_SECONDS", "60"))
+OPENAI_MAX_RETRIES = int(os.getenv("OPENAI_MAX_RETRIES", "2"))
 
 REQUIRED_CSV_FILES: tuple[str, ...] = (
     "messages.csv",
