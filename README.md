@@ -60,36 +60,91 @@ For image and voice-note messages, `images.csv` and `voice_notes.csv` only provi
 
 ---
 
-## Suggested Workflow
+## Solution Approach
 
-1. Inspect `dataset/sample_messages.csv` to understand the expected output format.
-2. Load `dataset/messages.csv` and all relevant context files.
-3. Build your routing system using any approach: LLMs, retrieval, rules, classifiers, agents, or hybrids.
-4. Write predictions to `output.csv`.
-5. Evaluate your approach on the solved sample rows before submitting.
+This submission implements a modular Python router under `code/`. The pipeline is
+designed to be deterministic for final routing while using OpenAI only for
+optional media extraction.
 
-You may use any language or runtime. Python, JavaScript, and TypeScript are all reasonable choices.
+High-level flow:
+
+```text
+dataset/*.csv
+  -> data loading and validation
+  -> lookup indexes
+  -> message enrichment and personalization
+  -> deterministic historical retrieval
+  -> optional image / voice analysis
+  -> safety checks
+  -> rule-based classification
+  -> deterministic routing policy
+  -> confidence and reason generation
+  -> dataset/output.csv
+```
+
+Main components:
+
+| Module | Responsibility |
+|---|---|
+| `code/data/` | Load all CSVs, validate required files/columns, build lookup indexes. |
+| `code/context/` | Build user, group, business, sender, media, and history context for each message. |
+| `code/routing/` | Apply deterministic safety, classification, notify/digest/mute policy, confidence, and reasons. |
+| `code/media/` | Resolve media files, call image/voice processors, and cache results. |
+| `code/llm/` | OpenAI client, prompts, and structured JSON parsing for media analysis. |
+| `code/output/` | Write the final `output.csv` with the exact required schema. |
+| `code/evaluation/` | Local validation for schema, labels, confidence values, and evidence IDs. |
+
+Routing philosophy:
+
+- Safety overrides come first: clear OTP/password, phishing, scam, spam, or risky
+  payment patterns are muted.
+- Personalization uses user tolerance, quiet hours, group mute/engagement,
+  business opt-in/opt-out, relationship strength, and historical reactions.
+- Historical evidence supports decisions but does not dominate them; weak matches
+  are omitted with `evidence_message_ids = none`.
+- Promotions are separated from scams when the business context is trusted, but
+  opted-out or repeatedly dismissed promotions are muted.
+- Media analysis enriches message text when available, but API failures fall back
+  gracefully to text/context-only routing.
 
 ---
 
-## Running This Solution
+## Setup
 
-This repository now includes a modular Python implementation under `code/`.
+Python 3.10+ is recommended.
+
+Create and activate a virtual environment:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
 
 Install dependencies:
 
 ```bash
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Optional multimodal setup:
+Configure optional OpenAI access for image and voice understanding:
 
 ```bash
 cp .env.example .env
 ```
 
-Then add `OPENAI_API_KEY` to `.env`. If no key is configured, the router still
-runs and falls back to text/context-only decisions for media messages.
+Then edit `.env` and set:
+
+```text
+OPENAI_API_KEY=your_key_here
+```
+
+If no API key is configured, or if the API call fails, the router still runs and
+falls back to text/context-only decisions for media messages.
+
+---
+
+## Running This Solution
 
 Generate predictions:
 
@@ -106,6 +161,16 @@ python code/evaluation/main.py
 By default, `code/main.py` reads from `dataset/`, writes `dataset/output.csv`,
 uses cached media analysis under `code/.cache/media/`, and writes a local run log
 to `code/.cache/router.log`.
+
+Useful optional commands:
+
+```bash
+# Run with explicit paths
+python code/main.py --dataset-dir dataset --output-path dataset/output.csv
+
+# Syntax/import smoke check
+python -m py_compile $(find code -type f -name '*.py' | sort)
+```
 
 ---
 
@@ -165,3 +230,5 @@ Before submitting, confirm:
 - `output.csv` has one row per row in `dataset/messages.csv`.
 - `output.csv` has the exact required columns in the exact required order.
 - Your runnable code and setup instructions are included in `code.zip`.
+- `.env`, cache folders, `__pycache__`, `.pytest_cache`, `.ruff_cache`, and
+  `.DS_Store` are not included in the submitted zip.
