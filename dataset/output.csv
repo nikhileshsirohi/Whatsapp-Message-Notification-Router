@@ -1,5 +1,5 @@
 message_id,action,message_type,reason,confidence,evidence_message_ids
-msg_023,notify,urgent,Time-sensitive message likely needs immediate attention.,0.655,message_0243;message_0263;message_0101
+msg_023,digest,payment,Message is safe but lacks strong immediate-notification signals.,0.655,message_0243;message_0263;message_0101
 msg_091,mute,scam,Potential phishing attempt requesting OTP or login credentials.,0.97,message_0238;message_0381;message_0380
 msg_090,digest,personal,Personal message appears safe but not time-sensitive.,0.87,message_0365;message_0339;message_0214
 msg_048,mute,scam,Suspicious payment request with urgency or weak trust signals.,0.97,message_0151;message_0152;message_0237
@@ -17,7 +17,7 @@ msg_092,digest,payment,Message is safe but lacks strong immediate-notification s
 msg_060,digest,promotion,Promotional message can be reviewed later.,0.685,message_0284;message_0176;message_0175
 msg_004,digest,business_update,Legitimate business update that can be batched for later.,0.8,message_0245;message_0005;message_0064
 msg_030,mute,forward,Forwarded chain-style message is low value.,0.865,message_0115;message_0335;message_0224
-msg_045,digest,personal,Personal message appears safe but not time-sensitive.,0.745,message_0146;message_0145;message_0371
+msg_045,digest,event,Useful event information without immediate urgency.,0.765,message_0146;message_0145;message_0371
 msg_052,mute,scam,Suspicious payment request with urgency or weak trust signals.,0.97,message_0208;message_0207;message_0159
 msg_009,notify,urgent,Time-sensitive message likely needs immediate attention.,0.825,message_0074;message_0073;message_0343
 msg_071,digest,personal,Personal message appears safe but not time-sensitive.,0.825,message_0198;message_0197;message_0035
